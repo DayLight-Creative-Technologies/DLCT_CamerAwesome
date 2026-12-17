@@ -36,6 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: ios/camerawesome/Tests/run_zoom_utils_tests.sh
+      - run: ios/camerawesome/Tests/run_location_fix_policy_tests.sh
 
   # The plugin's Swift package (ios/camerawesome/Package.swift) built by Swift Package Manager in the
   # example app (its pubspec enables SwiftPM for that project only). A plugin whose manifest Flutter
@@ -77,3 +78,4 @@ jobs:
       # kotlinc ships on the ubuntu runner image.
       - run: kotlinc -version
       - run: android/src/test/run_zoom_ratio_tests.sh
+      - run: android/src/test/run_location_fix_policy_tests.sh

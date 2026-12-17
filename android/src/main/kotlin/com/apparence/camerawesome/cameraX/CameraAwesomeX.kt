@@ -31,10 +31,7 @@ import com.apparence.camerawesome.buttons.PlayerService
 import com.apparence.camerawesome.models.FlashMode
 import com.apparence.camerawesome.sensors.SensorOrientationListener
 import com.apparence.camerawesome.utils.isMultiCamSupported
-import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
-import com.google.android.gms.tasks.CancellationTokenSource
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.FlutterPlugin.FlutterPluginBinding
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -73,9 +70,8 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
 
     private lateinit var cameraState: CameraXState
     private val cameraPermissions = CameraPermissions()
-    private lateinit var fusedLocationClient: FusedLocationProviderClient
     private var exifPreferences = ExifPreferences(false)
-    private var cancellationTokenSource = CancellationTokenSource()
+    private var locationTagger: LocationTagger? = null
     private var lastRecordedVideos: List<BehaviorSubject<Boolean>>? = null
     private var lastRecordedVideoSubscriptions: MutableList<Disposable>? = null
     private var colorMatrix: List<Double>? = null
@@ -169,6 +165,7 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
             this.enableAudioRecording = videoOptions?.enableAudio ?: true
         }
         this.exifPreferences = exifPreferences
+        locationTagger?.setTaggingEnabled(exifPreferences.saveGPSLocation)
         orientationStreamListener =
             OrientationStreamListener(activity!!, listOf(sensorOrientationListener, cameraState))
         imageStreamChannel.setStreamHandler(cameraState)
@@ -229,6 +226,7 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
             CoroutineScope(Dispatchers.Main).launch {
                 if (cameraPermissions.hasPermission(activity!!, permissions)) {
                     this@CameraAwesomeX.exifPreferences = exifPreferences
+                    locationTagger?.setTaggingEnabled(true)
                     callback(Result.success(true))
                 } else {
                     cameraPermissions.requestPermissions(
@@ -238,6 +236,7 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
                     ) { grantedPermissions ->
                         if (grantedPermissions.isNotEmpty()) {
                             this@CameraAwesomeX.exifPreferences = exifPreferences
+                            locationTagger?.setTaggingEnabled(true)
                         }
                         callback(Result.success(grantedPermissions.isNotEmpty()))
                     }
@@ -245,6 +244,7 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
             }
         } else {
             this.exifPreferences = exifPreferences
+            locationTagger?.setTaggingEnabled(false)
             callback(Result.success(true))
         }
     }
@@ -323,35 +323,6 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
         return cameraState.textureEntries[cameraPosition.toString()]!!.id()
     }
 
-    /***
-     * [fusedLocationClient.getCurrentLocation] takes time, we might want to use
-     * [fusedLocationClient.lastLocation] instead to go faster
-     */
-    @SuppressLint("MissingPermission")
-    private fun retrieveLocation(callback: (Location?) -> Unit) {
-        if (exifPreferences.saveGPSLocation && ActivityCompat.checkSelfPermission(
-                activity!!, Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-        ) {
-            fusedLocationClient.getCurrentLocation(
-                Priority.PRIORITY_HIGH_ACCURACY, cancellationTokenSource.token
-            ).addOnCompleteListener {
-                if (it.isSuccessful) {
-                    callback(it.result)
-                } else {
-                    if (it.exception != null) {
-                        Log.e(
-                            CamerawesomePlugin.TAG, "Error finding location", it.exception
-                        )
-                    }
-                    callback(null)
-                }
-            }
-        } else {
-            callback(null)
-        }
-    }
-
     override fun takePhoto(
         sensors: List<PigeonSensor>, paths: List<String?>, callback: (Result<Boolean>) -> Unit
     ) {
@@ -387,6 +358,8 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
         if (cameraState.sensors.size == 1 && cameraState.sensors.first().position == PigeonSensorPosition.FRONT) {
             metadata.isReversedHorizontal = cameraState.mirrorFrontCamera
         }
+        // DLCT (2.7.2+dlct.4): the fix chosen when the shutter fires; none, no GPS. The capture never waits for one.
+        val fix = locationTagger?.qualifyingFix()
         val outputFileOptions =
             ImageCapture.OutputFileOptions.Builder(imageFile).setMetadata(metadata).build()
 //        for (imageCapture in cameraState.imageCaptures) {
@@ -423,19 +396,17 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
                         }
                     }
 
-                    if (exifPreferences.saveGPSLocation) {
-                        retrieveLocation {
+                    if (fix != null) {
+                        try {
                             val exif = ExifInterface(outputFileResults.savedUri!!.path!!)
-                            outputFileOptions.metadata.location = it
-                            exif.setGpsInfo(it)
-//                            Log.d("CAMERAX__EXIF", "GPS info saved ${it?.latitude} ${it?.longitude}")
+                            exif.setGpsInfo(fix)
                             // We need to actually save the exif data to the file system
                             exif.saveAttributes()
-                            continuation.resume(true)
+                        } catch (e: IOException) {
+                            Log.e(CamerawesomePlugin.TAG, "Could not write the photo's location", e)
                         }
-                    } else {
-                        if (continuation.isActive) continuation.resume(true)
                     }
+                    if (continuation.isActive) continuation.resume(true)
                 }
 
                 override fun onError(exception: ImageCaptureException) {
@@ -522,8 +493,11 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
                     }
                 }
                 videoCapture.targetRotation = orientationStreamListener!!.surfaceOrientation
+                // DLCT (2.7.2+dlct.4): the record-start fix; none, no location. Recording never waits for one.
+                val fix = locationTagger?.qualifyingFix()
                 cameraState.recordings!!.add(videoCapture.output.prepareRecording(
-                    activity!!, FileOutputOptions.Builder(File(paths[index]!!)).build()
+                    activity!!, FileOutputOptions.Builder(File(paths[index]!!))
+                        .apply { if (fix != null) setLocation(fix) }.build()
                 ).apply { if (cameraState.enableAudioRecording && !ignoreAudio) withAudioEnabled() }
                     .start(cameraState.executor(activity!!), recordingListener))
             }
@@ -584,6 +558,7 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
 
     override fun stop(): Boolean {
         orientationStreamListener?.stop()
+        locationTagger?.stop()
         cameraState.stop()
         // Release volume button interception so buttons control media volume again
         activity?.stopService(Intent(activity!!, PlayerService::class.java))
@@ -1068,7 +1043,9 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         activity = binding.activity
         binding.addRequestPermissionsResultListener(cameraPermissions)
-        fusedLocationClient = LocationServices.getFusedLocationProviderClient(binding.activity)
+        // Application context: the tagger outlives a configuration change's activity.
+        val appContext = binding.activity.applicationContext
+        locationTagger = LocationTagger(appContext, LocationServices.getFusedLocationProviderClient(appContext))
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
@@ -1082,7 +1059,8 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
 
     override fun onDetachedFromActivity() {
         activity = null
-        cancellationTokenSource.cancel()
+        locationTagger?.stop()
+        locationTagger = null
         cameraPermissions.onCancel(null)
     }
 

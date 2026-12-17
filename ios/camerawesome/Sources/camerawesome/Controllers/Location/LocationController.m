@@ -6,8 +6,11 @@
 //
 
 #import "LocationController.h"
+#import "LocationFixPolicy.h"
 
-@implementation LocationController
+@implementation LocationController {
+  BOOL _updating;
+}
 
 - (instancetype)init {
   if (self = [super init]) {
@@ -21,32 +24,76 @@
   return self;
 }
 
+- (void)dealloc {
+  [self.locationManager stopUpdatingLocation];
+}
+
+- (BOOL)isAuthorized {
+  CLAuthorizationStatus status = self.locationManager.authorizationStatus;
+  return status == kCLAuthorizationStatusAuthorizedAlways || status == kCLAuthorizationStatusAuthorizedWhenInUse;
+}
+
+- (BOOL)isPreciseGranted {
+  if (![self isAuthorized]) return NO;
+  if (@available(iOS 14.0, *)) {
+    return self.locationManager.accuracyAuthorization == CLAccuracyAuthorizationFullAccuracy;
+  }
+  return YES; // Before iOS 14 every grant is precise.
+}
+
+- (void)setTaggingEnabled:(BOOL)enabled {
+  _taggingEnabled = enabled;
+  [self updateRunning];
+}
+
+/// Runs location updates exactly while tagging is on and the grant is precise.
+- (void)updateRunning {
+  BOOL shouldRun = _taggingEnabled && [self isPreciseGranted];
+  if (shouldRun && !_updating) {
+    [self.locationManager startUpdatingLocation];
+    _updating = YES;
+  } else if (!shouldRun && _updating) {
+    [self.locationManager stopUpdatingLocation];
+    _updating = NO;
+  }
+}
+
+- (nullable CLLocation *)qualifyingFixAt:(NSDate *)captureTime {
+  if (!_taggingEnabled) return nil;
+  return [LocationFixPolicy qualifyingFix:self.locationManager.location
+                              captureTime:captureTime
+                           preciseGranted:[self isPreciseGranted]];
+}
+
 - (void)requestWhenInUseAuthorizationOnGranted:(OnAuthorizationGranted)granted declined:(OnAuthorizationDeclined)declined {
-  _grantedBlock = granted;
-  _declinedBlock = declined;
-  
+  // DLCT: each request answers exactly once. A decided status answers now; an undecided one answers on the
+  // user's choice (locationManagerDidChangeAuthorization), and later status changes never answer it again.
   if (self.locationManager.authorizationStatus ==  kCLAuthorizationStatusNotDetermined) {
+    _grantedBlock = granted;
+    _declinedBlock = declined;
     if ([self.locationManager respondsToSelector:@selector(requestWhenInUseAuthorization)]) {
       [self.locationManager requestWhenInUseAuthorization];
     }
-  } else if (self.locationManager.authorizationStatus ==  kCLAuthorizationStatusAuthorizedAlways || self.locationManager.authorizationStatus == kCLAuthorizationStatusAuthorizedWhenInUse) {
-    _grantedBlock();
+  } else if ([self isAuthorized]) {
+    granted();
   } else {
-    _declinedBlock();
+    declined();
   }
 }
 
 - (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager {
-  if (manager.authorizationStatus ==  kCLAuthorizationStatusAuthorizedAlways || manager.authorizationStatus == kCLAuthorizationStatusAuthorizedWhenInUse) {
-    if (_grantedBlock != nil) {
-      _grantedBlock();
-    }
-    
+  // DLCT: a revoked or reduced-accuracy grant stops updates; a restored one resumes them while tagging is on.
+  [self updateRunning];
+  // The callback at creation reports a still-undecided status: the pending request has no answer yet.
+  if (manager.authorizationStatus == kCLAuthorizationStatusNotDetermined) return;
+  OnAuthorizationGranted granted = _grantedBlock;
+  OnAuthorizationDeclined declined = _declinedBlock;
+  _grantedBlock = nil;
+  _declinedBlock = nil;
+  if ([self isAuthorized]) {
+    if (granted != nil) granted();
   } else {
-    if (_declinedBlock != nil) {
-      _declinedBlock();
-    }
-    
+    if (declined != nil) declined();
   }
 }
 

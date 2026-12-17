@@ -145,6 +145,17 @@ FlutterEventSink physicalButtonEventSink;
     [self.texturesIds addObject:[NSNumber numberWithLongLong:textureId]];
   }
 
+  // DLCT (2.7.2+dlct.4): honour the setup's exif preferences on the new preview, which starts with tagging off.
+  if (exifPreferences.saveGPSLocation) {
+    void (^ignoreAnswer)(NSNumber *_Nullable, FlutterError *_Nullable) = ^(NSNumber *_Nullable granted, FlutterError *_Nullable error) {};
+    if (self.camera != nil) {
+      [self.camera setExifPreferencesGPSLocation:YES completion:ignoreAnswer];
+    }
+    if (self.multiCamera != nil) {
+      [self.multiCamera setExifPreferencesGPSLocation:YES completion:ignoreAnswer];
+    }
+  }
+
   // Re-wire any event sinks a Dart consumer subscribed to before the camera
   // existed. onListenWithArguments stores the sink unconditionally but only
   // forwards it to the camera when one is present; because the orientation

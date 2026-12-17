@@ -38,7 +38,6 @@ AVCaptureAudioDataOutputSampleBufferDelegate>
 @property(readonly, nonatomic) LocationController *locationController;
 @property(readonly, nonatomic) MotionController *motionController;
 @property(readonly, nonatomic) PhysicalButtonController *physicalButtonController;
-@property(readonly, nonatomic) bool saveGPSLocation;
 @property(readonly, nonatomic) bool mirrorFrontCamera;
 @property(nonatomic, nonatomic) NSMutableArray<CameraPreviewTexture *> *textures;
 @property(nonatomic, copy) void (^onPreviewFrameAvailable)(NSNumber * _Nullable);

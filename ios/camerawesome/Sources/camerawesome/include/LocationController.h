@@ -17,11 +17,22 @@ typedef void(^OnAuthorizationGranted)(void);
 @interface LocationController : NSObject<CLLocationManagerDelegate>
 
 @property (strong, nonatomic, nonnull) CLLocationManager *locationManager;
-@property (nonatomic, copy) OnAuthorizationDeclined declinedBlock;
-@property (nonatomic, copy) OnAuthorizationGranted grantedBlock;
+@property (nonatomic, copy, nullable) OnAuthorizationDeclined declinedBlock;
+@property (nonatomic, copy, nullable) OnAuthorizationGranted grantedBlock;
+/// DLCT: whether captures are to be tagged with the device's location (setTaggingEnabled:).
+@property (nonatomic, readonly) BOOL taggingEnabled;
 
 - (instancetype)init;
 - (void)requestWhenInUseAuthorizationOnGranted:(OnAuthorizationGranted)granted declined:(OnAuthorizationDeclined)declined;
+
+/// DLCT (2.7.2+dlct.4): turns location tagging on or off. Location updates run only while tagging is on and the
+/// grant is when-in-use (or always) with full accuracy; they stop when tagging is turned off, the grant is revoked
+/// or reduced, or the controller is released. Never asks for authorization.
+- (void)setTaggingEnabled:(BOOL)enabled;
+
+/// DLCT (2.7.2+dlct.4): the fix a capture (photo, or a video at record start) taken at [captureTime] is tagged
+/// with, or nil (LocationFixPolicy). Never waits for a fix.
+- (nullable CLLocation *)qualifyingFixAt:(NSDate *)captureTime;
 
 @end
 

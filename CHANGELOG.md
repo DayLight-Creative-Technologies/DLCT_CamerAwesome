@@ -1,3 +1,12 @@
+# 2.7.2+dlct.4
+
+- Photos and videos carry the device's location when the app turns GPS saving on (`ExifPreferences(saveGPSLocation: true)`) and the grant is precise. Root causes: iOS `setupCamera` ignored `exifPreferences` (the preview started with GPS off, and every setup reset it); iOS photos read `[CLLocationManager new].location` with no updates ever started (a stale or nil fix, and a nil fix wrote 0,0); Android awaited a high-accuracy `getCurrentLocation` on every photo (seconds indoors); videos carried no location on either platform.
+- One rule decides the fix a capture may carry: `LocationFixPolicy` (iOS `qualifyingFix:captureTime:preciseGranted:`, Android `LocationFixPolicy.qualifies`): a precise grant (iOS full accuracy, Android `ACCESS_FINE_LOCATION`), a fix no older than 60 s, horizontal accuracy no worse than 100 m. No qualifying fix, no location. A capture never waits for a fix.
+- Location updates run only while GPS saving is on and the grant is precise, and stop when it is turned off, the grant is revoked or reduced, or the session is disposed: iOS `LocationController setTaggingEnabled:` / `qualifyingFixAt:`, Android `LocationTagger`. Neither asks for a permission.
+- Photos: the fix chosen when the shutter fires goes into EXIF GPS. Videos: the fix at record start goes into the movie: iOS `AVAssetWriter.metadata` `com.apple.quicktime.location.ISO6709` (`LocationISO6709`), set before writing starts; Android `FileOutputOptions.Builder.setLocation`.
+- iOS location authorization requests answer exactly once (a later status change no longer re-invokes an answered request's callback).
+- Tests: `ios/camerawesome/Tests/run_location_fix_policy_tests.sh` (policy + ISO 6709, Mac Catalyst) and `android/src/test/run_location_fix_policy_tests.sh`.
+
 # 2.7.2+dlct.3
 
 - The Swift package declares its `FlutterFramework` dependency, as Flutter's guide for plugin authors requires (https://docs.flutter.dev/packages-and-plugins/swift-package-manager/for-plugin-authors). Without it, Flutter warns that the plugin "is missing a dependency on FlutterFramework" and says this will become an error.

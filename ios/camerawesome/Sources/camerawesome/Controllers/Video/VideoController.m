@@ -6,6 +6,7 @@
 //
 
 #import "VideoController.h"
+#import "LocationISO6709.h"
 
 FourCharCode const videoFormat = kCVPixelFormatType_32BGRA;
 
@@ -24,7 +25,7 @@ FourCharCode const videoFormat = kCVPixelFormatType_32BGRA;
 # pragma mark - User video interactions
 
 /// Start recording video at given path
-- (void)recordVideoAtPath:(NSString *)path captureDevice:(AVCaptureDevice *)device orientation:(NSInteger)orientation audioSetupCallback:(OnAudioSetup)audioSetupCallback videoWriterCallback:(OnVideoWriterSetup)videoWriterCallback options:(CupertinoVideoOptions *)options quality:(VideoRecordingQuality)quality completion:(nonnull void (^)(FlutterError * _Nullable))completion {
+- (void)recordVideoAtPath:(NSString *)path captureDevice:(AVCaptureDevice *)device orientation:(NSInteger)orientation audioSetupCallback:(OnAudioSetup)audioSetupCallback videoWriterCallback:(OnVideoWriterSetup)videoWriterCallback options:(CupertinoVideoOptions *)options quality:(VideoRecordingQuality)quality location:(nullable CLLocation *)location completion:(nonnull void (^)(FlutterError * _Nullable))completion {
   _options = options;
   _recordingQuality = quality;
   _orientation = orientation;
@@ -34,6 +35,15 @@ FourCharCode const videoFormat = kCVPixelFormatType_32BGRA;
   if (![self setupWriterForPath:path audioSetupCallback:audioSetupCallback options:options completion:completion]) {
     completion([FlutterError errorWithCode:@"VIDEO_ERROR" message:@"impossible to write video at path" details:path]);
     return;
+  }
+  // DLCT (2.7.2+dlct.4): the movie carries the record-start fix, set before the writer starts writing (it starts on
+  // the first sample buffer). No fix, no location; recording never waits for one.
+  if (location != nil) {
+    AVMutableMetadataItem *locationItem = [AVMutableMetadataItem metadataItem];
+    locationItem.identifier = AVMetadataIdentifierQuickTimeMetadataLocationISO6709;
+    locationItem.dataType = (__bridge NSString *)kCMMetadataBaseDataType_UTF8;
+    locationItem.value = [LocationISO6709 stringForLocation:location];
+    _videoWriter.metadata = @[ locationItem ];
   }
   // Call parent to add delegates for video & audio (if needed)
   videoWriterCallback();

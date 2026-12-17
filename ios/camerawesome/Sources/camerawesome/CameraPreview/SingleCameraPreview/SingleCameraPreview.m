@@ -137,15 +137,18 @@
 
 /// Save exif preferences when taking picture
 - (void)setExifPreferencesGPSLocation:(bool)gpsLocation completion:(void(^)(NSNumber *_Nullable, FlutterError *_Nullable))completion {
-  _saveGPSLocation = gpsLocation;
-  
-  if (_saveGPSLocation) {
+  // DLCT (2.7.2+dlct.4): the location controller owns tagging; it runs updates only while tagging is on.
+  if (gpsLocation) {
+    __weak LocationController *locationController = _locationController;
     [_locationController requestWhenInUseAuthorizationOnGranted:^{
+      [locationController setTaggingEnabled:YES];
       completion(@(YES), nil);
     } declined:^{
+      [locationController setTaggingEnabled:NO];
       completion(@(NO), nil);
     }];
   } else {
+    [_locationController setTaggingEnabled:NO];
     completion(@(YES), nil);
   }
 }
@@ -320,6 +323,7 @@
 - (void)dispose {
   NSLog(@"SingleCameraPreview: dispose called — setting _isDisposing flag");
   _isDisposing = YES;
+  [_locationController setTaggingEnabled:NO]; // DLCT: no location updates once the session closes
 
   // Remove session observers (belt-and-suspenders with _isDisposing flag)
   [[NSNotificationCenter defaultCenter] removeObserver:self
@@ -909,7 +913,7 @@
   CameraPictureController *cameraPicture = [[CameraPictureController alloc] initWithPath:path
                                                                              orientation:_motionController.deviceOrientation
                                                                           sensorPosition:_cameraSensorPosition
-                                                                         saveGPSLocation:_saveGPSLocation
+                                                                                location:[_locationController qualifyingFixAt:[NSDate date]]
                                                                        mirrorFrontCamera:_mirrorFrontCamera
                                                                              aspectRatio:_aspectRatio
                                                                               completion:completion
@@ -949,7 +953,7 @@
       [self->_captureVideoOutput setSampleBufferDelegate:self queue:self->_dispatchQueue];
       
       completion(nil);
-    } options:_videoOptions quality: _recordingQuality completion:completion];
+    } options:_videoOptions quality: _recordingQuality location:[_locationController qualifyingFixAt:[NSDate date]] completion:completion];
   } else {
     completion([FlutterError errorWithCode:@"VIDEO_ERROR" message:@"already recording video" details:@""]);
   }

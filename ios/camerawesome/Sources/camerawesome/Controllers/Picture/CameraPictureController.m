@@ -16,7 +16,7 @@
 - (instancetype)initWithPath:(NSString *)path
                      orientation:(NSInteger)orientation
                   sensorPosition:(PigeonSensorPosition)sensorPosition
-                 saveGPSLocation:(bool)saveGPSLocation
+                        location:(nullable CLLocation *)location
                mirrorFrontCamera:(bool)mirrorFrontCamera
                      aspectRatio:(AspectRatio)aspectRatio
                       completion:(nonnull void (^)(NSNumber * _Nullable, FlutterError * _Nullable))completion
@@ -28,7 +28,7 @@
   _orientation = orientation;
   _completionBlock = callback;
   _sensorPosition = sensorPosition;
-  _saveGPSLocation = saveGPSLocation;
+  _location = location;
   _aspectRatioType = aspectRatio;
   _mirrorFrontCamera = mirrorFrontCamera;
   
@@ -89,11 +89,9 @@ previewPhotoSampleBuffer:(CMSampleBufferRef)previewPhotoSampleBuffer
   ExifContainer *container = [[ExifContainer alloc] init];
   [container addCreationDate:[NSDate date]];
   
-  // Save GPS location only if provided
-  if (_saveGPSLocation) {
-    CLLocationManager *locationManager = [CLLocationManager new];
-    CLLocation *location = [locationManager location];
-    [container addLocation:location];
+  // DLCT: tag the photo only with the fix chosen when the shutter fired (LocationFixPolicy); none, no GPS.
+  if (_location != nil) {
+    [container addLocation:_location];
   }
   
   // we ignore this error because plugin can only be installed on iOS 11+
